@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Mis Finanzas">
+  <meta name="description" content="Control de ingresos, gastos, recurrencias y libertad financiera.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>Control financiero</title>
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <p class="eyebrow">CONTROL FINANCIERO</p>
+      <h1 id="pageTitle">Resumen</h1>
+    </div>
+    <button id="syncButton" class="icon-button" aria-label="Sincronizar" title="Sincronizar">↻</button>
+  </header>
+
+  <main id="app" class="app-shell">
+    <section id="connectionBanner" class="banner warning hidden"></section>
+
+    <section id="dashboardView" class="view active">
+      <div class="month-selector card compact">
+        <button id="previousMonth" class="ghost-button" aria-label="Mes anterior">‹</button>
+        <label>
+          <span>Mes analizado</span>
+          <input id="dashboardMonth" type="month">
+        </label>
+        <button id="nextMonth" class="ghost-button" aria-label="Mes siguiente">›</button>
+      </div>
+
+      <div class="kpi-grid">
+        <article class="kpi card income"><span>Ingresos</span><strong id="kpiIncome">—</strong></article>
+        <article class="kpi card expense"><span>Gastos</span><strong id="kpiExpense">—</strong></article>
+        <article class="kpi card freedom"><span>Libertad financiera</span><strong id="kpiFreedom">—</strong></article>
+        <article class="kpi card credit"><span>Crédito comprometido</span><strong id="kpiCredit">—</strong></article>
+      </div>
+
+      <article class="card">
+        <div class="section-title"><h2>Distribución de gastos</h2><span id="expenseTotalLabel"></span></div>
+        <div id="categoryChart" class="bar-chart empty-state">Sin datos para este mes.</div>
+      </article>
+
+      <article class="card">
+        <div class="section-title"><h2>Últimos movimientos</h2><button data-go="movements" class="text-button">Ver todos</button></div>
+        <div id="recentMovements" class="movement-list"></div>
+      </article>
+    </section>
+
+    <section id="movementsView" class="view">
+      <div class="toolbar card compact">
+        <input id="movementSearch" type="search" placeholder="Buscar movimiento">
+        <select id="movementTypeFilter" aria-label="Filtrar por tipo">
+          <option value="">Todos</option><option value="Ingreso">Ingresos</option><option value="Gasto">Gastos</option>
+        </select>
+      </div>
+      <div id="movementsList" class="movement-list card"></div>
+      <button class="fab" id="addMovementButton" aria-label="Nuevo movimiento">+</button>
+    </section>
+
+    <section id="fixedView" class="view">
+      <div class="action-row">
+        <button id="generateFixedButton" class="primary-button">Generar gastos del mes</button>
+        <button id="addFixedButton" class="secondary-button">Nuevo gasto fijo</button>
+      </div>
+      <div id="fixedList" class="card movement-list"></div>
+    </section>
+
+    <section id="settingsView" class="view">
+      <article class="card form-card">
+        <h2>Conexión con Google Sheets</h2>
+        <label>URL del despliegue de Apps Script
+          <input id="apiUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+        </label>
+        <label>Token privado
+          <input id="apiToken" type="password" autocomplete="off">
+        </label>
+        <button id="saveConnection" class="primary-button">Guardar y probar conexión</button>
+        <p id="connectionStatus" class="help"></p>
+      </article>
+
+      <article class="card">
+        <h2>Datos sin conexión</h2>
+        <p>Los movimientos guardados sin cobertura quedan en cola y se envían al recuperar internet.</p>
+        <div class="stat-row"><span>Pendientes de sincronizar</span><strong id="queueCount">0</strong></div>
+        <button id="syncQueueButton" class="secondary-button">Sincronizar pendientes</button>
+      </article>
+
+      <article class="card">
+        <h2>Exportación rápida</h2>
+        <p>Descarga en CSV los movimientos cargados actualmente en la aplicación.</p>
+        <button id="exportCsvButton" class="secondary-button">Exportar CSV</button>
+      </article>
+
+      <article class="card install-help">
+        <h2>Instalar en iPhone</h2>
+        <p>Abra esta web en Safari, pulse Compartir y seleccione «Añadir a pantalla de inicio».</p>
+      </article>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Navegación principal">
+    <button class="nav-button active" data-view="dashboard"><span>◫</span><small>Resumen</small></button>
+    <button class="nav-button" data-view="movements"><span>↕</span><small>Movimientos</small></button>
+    <button class="nav-button" data-view="fixed"><span>⟳</span><small>Fijos</small></button>
+    <button class="nav-button" data-view="settings"><span>⚙</span><small>Ajustes</small></button>
+  </nav>
+
+  <dialog id="movementDialog" class="modal">
+    <form id="movementForm" method="dialog">
+      <div class="modal-header"><h2>Nuevo movimiento</h2><button type="button" data-close="movementDialog" class="icon-button">×</button></div>
+      <div class="form-grid">
+        <label>Fecha<input name="date" type="date" required></label>
+        <label>Tipo<select name="type"><option>Gasto</option><option>Ingreso</option></select></label>
+        <label class="full">Descripción<input name="description" maxlength="120" required></label>
+        <label>Categoría<select name="category" required></select></label>
+        <label>Subcategoría<select name="subcategory"></select></label>
+        <label>Importe (€)<input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
+        <label>Medio de pago<select name="paymentMethod"></select></label>
+        <label>Estado<select name="status"></select></label>
+        <label>Cuenta<input name="account" maxlength="60"></label>
+        <label class="full">Notas<textarea name="notes" rows="3" maxlength="400"></textarea></label>
+      </div>
+      <button type="submit" class="primary-button full-width">Guardar</button>
+    </form>
+  </dialog>
+
+  <dialog id="fixedDialog" class="modal">
+    <form id="fixedForm" method="dialog">
+      <div class="modal-header"><h2>Nuevo gasto fijo</h2><button type="button" data-close="fixedDialog" class="icon-button">×</button></div>
+      <div class="form-grid">
+        <label class="full">Descripción<input name="description" maxlength="120" required></label>
+        <label>Categoría<select name="category" required></select></label>
+        <label>Subcategoría<select name="subcategory"></select></label>
+        <label>Importe (€)<input name="amount" type="number" min="0.01" step="0.01" required></label>
+        <label>Medio de pago<select name="paymentMethod"></select></label>
+        <label>Día de cargo<input name="chargeDay" type="number" min="1" max="31" value="1" required></label>
+        <label>Fecha de inicio<input name="startDate" type="date" required></label>
+        <label>Duración<select name="durationType"><option>Indefinido</option><option>Nº de meses</option><option>Hasta fecha</option></select></label>
+        <label>Número de meses<input name="numberOfMonths" type="number" min="1"></label>
+        <label>Fecha final<input name="endDate" type="date"></label>
+        <label class="full">Cuenta<input name="account" maxlength="60"></label>
+        <label class="full">Notas<textarea name="notes" rows="3" maxlength="400"></textarea></label>
+      </div>
+      <button type="submit" class="primary-button full-width">Guardar gasto fijo</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js" defer></script>
+</body>
+</html>
