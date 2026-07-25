@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Mis Finanzas">
-  <meta name="description" content="Control de ingresos, gastos, recurrencias y libertad financiera.">
+  <meta name="description" content="Control de ingresos, gastos, recurrencias, presupuestos y copias de seguridad.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" href="icons/icon-192.png">
@@ -39,9 +39,19 @@
       <div class="kpi-grid">
         <article class="kpi card income"><span>Ingresos</span><strong id="kpiIncome">—</strong></article>
         <article class="kpi card expense"><span>Gastos</span><strong id="kpiExpense">—</strong></article>
-        <article class="kpi card freedom"><span>Libertad financiera</span><strong id="kpiFreedom">—</strong></article>
+        <article class="kpi card freedom"><span>Libertad financiera</span><strong id="kpiFreedom">—</strong><small id="kpiSavingsRate"></small></article>
         <article class="kpi card credit"><span>Crédito comprometido</span><strong id="kpiCredit">—</strong></article>
       </div>
+
+      <article class="card">
+        <div class="section-title"><h2>Presupuesto del mes</h2><button data-go="budgets" class="text-button">Configurar</button></div>
+        <div class="budget-summary">
+          <div><span>Presupuestado</span><strong id="budgetTotal">—</strong></div>
+          <div><span>Gastado</span><strong id="budgetSpent">—</strong></div>
+          <div><span>Disponible</span><strong id="budgetRemaining">—</strong></div>
+        </div>
+        <div class="progress-track"><div id="budgetProgress" class="progress-fill"></div></div>
+      </article>
 
       <article class="card">
         <div class="section-title"><h2>Distribución de gastos</h2><span id="expenseTotalLabel"></span></div>
@@ -55,12 +65,16 @@
     </section>
 
     <section id="movementsView" class="view">
-      <div class="toolbar card compact">
+      <div class="toolbar card compact movement-toolbar">
         <input id="movementSearch" type="search" placeholder="Buscar movimiento">
+        <input id="movementMonthFilter" type="month" aria-label="Filtrar por mes">
         <select id="movementTypeFilter" aria-label="Filtrar por tipo">
-          <option value="">Todos</option><option value="Ingreso">Ingresos</option><option value="Gasto">Gastos</option>
+          <option value="">Todos los tipos</option><option value="Ingreso">Ingresos</option><option value="Gasto">Gastos</option>
         </select>
+        <select id="movementStatusFilter" aria-label="Filtrar por estado"><option value="">Todos los estados</option></select>
+        <button id="clearMovementMonth" class="secondary-button">Ver todos los meses</button>
       </div>
+      <p id="movementLoadNotice" class="help hidden"></p>
       <div id="movementsList" class="movement-list card"></div>
       <button class="fab" id="addMovementButton" aria-label="Nuevo movimiento">+</button>
     </section>
@@ -70,7 +84,21 @@
         <button id="generateFixedButton" class="primary-button">Generar gastos del mes</button>
         <button id="addFixedButton" class="secondary-button">Nuevo gasto fijo</button>
       </div>
+      <div class="card compact inline-filter">
+        <label><input id="showInactiveFixed" type="checkbox"> Mostrar gastos dados de baja</label>
+      </div>
       <div id="fixedList" class="card movement-list"></div>
+    </section>
+
+    <section id="budgetsView" class="view">
+      <article class="card">
+        <div class="section-title"><h2>Presupuesto mensual</h2><span>Importes en euros</span></div>
+        <p class="help">Define el máximo mensual por categoría. El panel comparará estos importes con los gastos imputados del mes seleccionado.</p>
+        <form id="budgetForm">
+          <div id="budgetList" class="budget-list"></div>
+          <button type="submit" class="primary-button full-width">Guardar presupuestos</button>
+        </form>
+      </article>
     </section>
 
     <section id="settingsView" class="view">
@@ -88,15 +116,42 @@
 
       <article class="card">
         <h2>Datos sin conexión</h2>
-        <p>Los movimientos guardados sin cobertura quedan en cola y se envían al recuperar internet.</p>
+        <p>Los movimientos nuevos guardados sin cobertura quedan en cola y se envían al recuperar internet.</p>
         <div class="stat-row"><span>Pendientes de sincronizar</span><strong id="queueCount">0</strong></div>
         <button id="syncQueueButton" class="secondary-button">Sincronizar pendientes</button>
       </article>
 
       <article class="card">
-        <h2>Exportación rápida</h2>
-        <p>Descarga en CSV los movimientos cargados actualmente en la aplicación.</p>
-        <button id="exportCsvButton" class="secondary-button">Exportar CSV</button>
+        <h2>Copias de seguridad completas</h2>
+        <p>La copia JSON incluye movimientos, ingresos, gastos fijos, categorías, presupuestos y configuración. Es la copia que puede restaurarse.</p>
+        <div class="stack-buttons">
+          <button id="exportBackupButton" class="primary-button">Compartir o descargar copia JSON</button>
+          <button id="driveBackupButton" class="secondary-button">Guardar copia en Google Drive</button>
+        </div>
+        <hr>
+        <label class="file-label">Seleccionar copia para importar
+          <input id="importFile" type="file" accept="application/json,.json">
+        </label>
+        <div id="importPreview" class="import-preview hidden"></div>
+        <div id="importActions" class="action-row hidden">
+          <button id="mergeImportButton" class="secondary-button">Combinar sin duplicar</button>
+          <button id="replaceImportButton" class="danger-button">Reemplazar los datos</button>
+        </div>
+        <div id="importProgress" class="banner success hidden"></div>
+        <p class="help"><strong>Seguridad:</strong> antes de importar se crea automáticamente una copia de la base actual en Google Drive.</p>
+      </article>
+
+      <article class="card">
+        <h2>Exportación para hojas de cálculo</h2>
+        <p>El CSV contiene todos los movimientos de la base, no solo los que aparecen en pantalla.</p>
+        <button id="exportCsvButton" class="secondary-button">Exportar movimientos CSV</button>
+      </article>
+
+      <article class="card">
+        <h2>Privacidad y mantenimiento</h2>
+        <p class="help">Borra de este iPhone la URL, el token, la caché y la cola sin modificar los datos de Google Sheets.</p>
+        <button id="clearLocalButton" class="danger-outline-button">Borrar configuración local</button>
+        <div class="stat-row"><span>Versión de la aplicación</span><strong id="appVersion">3.0.0</strong></div>
       </article>
 
       <article class="card install-help">
@@ -110,12 +165,16 @@
     <button class="nav-button active" data-view="dashboard"><span>◫</span><small>Resumen</small></button>
     <button class="nav-button" data-view="movements"><span>↕</span><small>Movimientos</small></button>
     <button class="nav-button" data-view="fixed"><span>⟳</span><small>Fijos</small></button>
+    <button class="nav-button" data-view="budgets"><span>◎</span><small>Presupuesto</small></button>
     <button class="nav-button" data-view="settings"><span>⚙</span><small>Ajustes</small></button>
   </nav>
 
+  <datalist id="accountOptions"></datalist>
+
   <dialog id="movementDialog" class="modal">
     <form id="movementForm" method="dialog">
-      <div class="modal-header"><h2>Nuevo movimiento</h2><button type="button" data-close="movementDialog" class="icon-button">×</button></div>
+      <div class="modal-header"><h2 id="movementDialogTitle">Nuevo movimiento</h2><button type="button" data-close="movementDialog" class="icon-button">×</button></div>
+      <input name="id" type="hidden">
       <div class="form-grid">
         <label>Fecha<input name="date" type="date" required></label>
         <label>Tipo<select name="type"><option>Gasto</option><option>Ingreso</option></select></label>
@@ -125,16 +184,18 @@
         <label>Importe (€)<input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
         <label>Medio de pago<select name="paymentMethod"></select></label>
         <label>Estado<select name="status"></select></label>
-        <label>Cuenta<input name="account" maxlength="60"></label>
+        <label>Cuenta<input name="account" list="accountOptions" maxlength="60"></label>
         <label class="full">Notas<textarea name="notes" rows="3" maxlength="400"></textarea></label>
       </div>
-      <button type="submit" class="primary-button full-width">Guardar</button>
+      <p id="movementFixedNotice" class="banner warning hidden">Este movimiento procede de un gasto fijo. Los cambios futuros deben hacerse también desde la ficha del gasto fijo.</p>
+      <button id="movementSubmitButton" type="submit" class="primary-button full-width">Guardar</button>
     </form>
   </dialog>
 
   <dialog id="fixedDialog" class="modal">
     <form id="fixedForm" method="dialog">
-      <div class="modal-header"><h2>Nuevo gasto fijo</h2><button type="button" data-close="fixedDialog" class="icon-button">×</button></div>
+      <div class="modal-header"><h2 id="fixedDialogTitle">Nuevo gasto fijo</h2><button type="button" data-close="fixedDialog" class="icon-button">×</button></div>
+      <input name="id" type="hidden">
       <div class="form-grid">
         <label class="full">Descripción<input name="description" maxlength="120" required></label>
         <label>Categoría<select name="category" required></select></label>
@@ -144,12 +205,34 @@
         <label>Día de cargo<input name="chargeDay" type="number" min="1" max="31" value="1" required></label>
         <label>Fecha de inicio<input name="startDate" type="date" required></label>
         <label>Duración<select name="durationType"><option>Indefinido</option><option>Nº de meses</option><option>Hasta fecha</option></select></label>
-        <label>Número de meses<input name="numberOfMonths" type="number" min="1"></label>
-        <label>Fecha final<input name="endDate" type="date"></label>
-        <label class="full">Cuenta<input name="account" maxlength="60"></label>
+        <label id="numberOfMonthsField">Número de meses<input name="numberOfMonths" type="number" min="1"></label>
+        <label id="endDateField">Fecha final<input name="endDate" type="date"></label>
+        <label class="full">Cuenta<input name="account" list="accountOptions" maxlength="60"></label>
         <label class="full">Notas<textarea name="notes" rows="3" maxlength="400"></textarea></label>
+        <label id="applyFromField" class="full banner warning hidden">Aplicar los cambios desde el mes
+          <input name="applyFromMonth" type="month">
+          <small>Los movimientos de meses anteriores no se modificarán. Los cargos futuros ya generados se actualizarán o eliminarán según corresponda.</small>
+        </label>
       </div>
-      <button type="submit" class="primary-button full-width">Guardar gasto fijo</button>
+      <button id="fixedSubmitButton" type="submit" class="primary-button full-width">Guardar gasto fijo</button>
+    </form>
+  </dialog>
+
+  <dialog id="deactivateDialog" class="modal small-modal">
+    <form id="deactivateForm" method="dialog">
+      <div class="modal-header"><h2>Dar de baja gasto fijo</h2><button type="button" data-close="deactivateDialog" class="icon-button">×</button></div>
+      <input name="id" type="hidden">
+      <p id="deactivateDescription"></p>
+      <label>Dar de baja desde el mes
+        <input name="effectiveMonth" type="month" required>
+      </label>
+      <label>Motivo opcional
+        <input name="reason" maxlength="160" placeholder="Por ejemplo: contrato cancelado">
+      </label>
+      <div class="banner warning">
+        Los meses anteriores se conservarán. Los cargos generados desde el mes elegido en adelante se eliminarán.
+      </div>
+      <button type="submit" class="danger-button full-width">Confirmar la baja</button>
     </form>
   </dialog>
 
