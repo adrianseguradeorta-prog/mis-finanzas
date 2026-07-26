@@ -1,4 +1,4 @@
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.3.0';
 const STORE = {
   apiUrl: 'cf_api_url',
   token: 'cf_api_token',
@@ -20,6 +20,7 @@ const state = {
   statuses: [],
   accounts: [],
   budgets: [],
+  savingsGoals: [],
   dashboard: null,
   importCandidate: null,
   importSession: null
@@ -62,9 +63,15 @@ async function init() {
 function setInitialFormValues() {
   const today = localDateString(new Date());
   $('#movementForm [name=date]').value = today;
+  const currentMonth = monthKey(new Date());
+  const firstCurrentDay = `${currentMonth}-01`;
   $('#fixedForm [name=startDate]').value = today;
-  $('#fixedForm [name=applyFromMonth]').value = state.month;
-  $('#deactivateForm [name=effectiveMonth]').value = state.month;
+  $('#fixedForm [name=startDate]').min = firstCurrentDay;
+  $('#fixedForm [name=applyFromMonth]').value = currentMonth;
+  $('#fixedForm [name=applyFromMonth]').min = currentMonth;
+  $('#deactivateForm [name=effectiveMonth]').value = currentMonth;
+  $('#deactivateForm [name=effectiveMonth]').min = currentMonth;
+  $('#savingsGoalForm [name=startDate]').value = today;
   $('#dashboardMonth').value = state.month;
   $('#movementMonthFilter').value = state.month;
   $('#apiUrl').value = localStorage.getItem(STORE.apiUrl) || '';
@@ -97,8 +104,17 @@ function bindEvents() {
   $('#movementsList').addEventListener('click', handleMovementListClick);
   $('#addMovementButton').addEventListener('click', openNewMovement);
   $('#movementForm').addEventListener('submit', submitMovement);
-  $('#movementForm [name=type]').addEventListener('change', updateMovementCategories);
-  $('#movementForm [name=category]').addEventListener('change', updateMovementSubcategories);
+  $('#movementForm [name=type]').addEventListener('change', () => {
+    updateMovementCategories();
+    refreshMovementImputation();
+  });
+  $('#movementForm [name=category]').addEventListener('change', () => {
+    updateMovementSubcategories();
+    refreshMovementImputation();
+  });
+  $('#movementForm [name=date]').addEventListener('change', refreshMovementImputation);
+  $('#movementForm [name=paymentMethod]').addEventListener('change', refreshMovementImputation);
+  $('#autoImputation').addEventListener('change', () => refreshMovementImputation(true));
 
   $('#fixedList').addEventListener('click', handleFixedListClick);
   $('#showInactiveFixed').addEventListener('change', renderFixed);
@@ -110,6 +126,11 @@ function bindEvents() {
   $('#deactivateForm').addEventListener('submit', submitDeactivateFixedExpense);
 
   $('#budgetForm').addEventListener('submit', submitBudgets);
+  $('#savingsGoalsList').addEventListener('click', handleSavingsGoalClick);
+  $('#showCompletedGoals').addEventListener('change', renderSavingsGoals);
+  $('#addSavingsGoalButton').addEventListener('click', openNewSavingsGoal);
+  $('#savingsGoalForm').addEventListener('submit', submitSavingsGoal);
+  $('#contributionForm').addEventListener('submit', submitSavingsContribution);
   $('#saveConnection').addEventListener('click', saveConnection);
   $('#syncQueueButton').addEventListener('click', () => syncQueue(true));
   $('#exportBackupButton').addEventListener('click', exportFullBackup);
@@ -118,6 +139,7 @@ function bindEvents() {
   $('#importFile').addEventListener('change', previewImportFile);
   $('#mergeImportButton').addEventListener('click', () => startImport('merge'));
   $('#replaceImportButton').addEventListener('click', () => startImport('replace'));
+  $('#applySalaryRuleButton').addEventListener('click', applySalaryRule);
   $('#clearLocalButton').addEventListener('click', clearLocalConfiguration);
 }
 
@@ -127,7 +149,7 @@ function navigate(view) {
     dashboard: 'Resumen',
     movements: 'Movimientos',
     fixed: 'Gastos fijos',
-    budgets: 'Presupuestos',
+    budgets: 'Planificación',
     settings: 'Ajustes'
   };
   $('#pageTitle').textContent = titles[view] || 'Control financiero';
@@ -206,6 +228,7 @@ function renderAll() {
   renderMovements();
   renderFixed();
   renderBudgets();
+  renderSavingsGoals();
 }
 
 function renderDashboard() {
@@ -216,6 +239,7 @@ function renderDashboard() {
     savingsRate: 0,
     creditCommitment: 0,
     byCategory: {},
+    bySubcategory: {},
     budgetTotal: 0,
     budgetSpent: 0,
     budgetRemaining: 0
@@ -227,6 +251,7 @@ function renderDashboard() {
   $('#kpiSavingsRate').textContent = d.income > 0 ? `Ahorro: ${percent.format((d.savingsRate || 0) / 100)}` : 'Sin ingresos en el mes';
   $('#kpiCredit').textContent = money.format(d.creditCommitment || 0);
   $('#expenseTotalLabel').textContent = money.format(d.expense || 0);
+  $('#comparisonBalanceLabel').textContent = `Balance: ${money.format(d.freedom || 0)}`;
   $('#budgetTotal').textContent = money.format(d.budgetTotal || 0);
   $('#budgetSpent').textContent = money.format(d.budgetSpent || 0);
   $('#budgetRemaining').textContent = money.format(d.budgetRemaining || 0);
@@ -234,26 +259,60 @@ function renderDashboard() {
   const ratio = d.budgetTotal > 0 ? (d.budgetSpent / d.budgetTotal) * 100 : 0;
   $('#budgetProgress').style.width = `${Math.min(Math.max(ratio, 0), 100)}%`;
   $('#budgetProgress').classList.toggle('over', ratio > 100);
-  renderCategoryChart(d.byCategory || {});
+  renderIncomeExpenseChart(d.income || 0, d.expense || 0);
+  renderBarChart($('#categoryChart'), d.byCategory || {}, 'Sin gastos por categoría para este mes.');
+  renderBarChart($('#subcategoryChart'), d.bySubcategory || {}, 'Sin gastos por subcategoría para este mes.');
+  renderDashboardGoals();
   renderMovementList($('#recentMovements'), state.movements.slice(0, 5), false);
 }
 
-function renderCategoryChart(data) {
-  const root = $('#categoryChart');
-  const entries = Object.entries(data).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  if (!entries.length) {
-    root.className = 'bar-chart empty-state';
+function renderIncomeExpenseChart(income, expense) {
+  const root = $('#incomeExpenseChart');
+  const max = Math.max(Number(income || 0), Number(expense || 0));
+  if (!(max > 0)) {
+    root.className = 'comparison-chart empty-state';
     root.textContent = 'Sin datos para este mes.';
     return;
   }
-  const max = Math.max(...entries.map(item => item[1]), 1);
+  root.className = 'comparison-chart';
+  const rows = [
+    ['Ingresos', income, 'income'],
+    ['Gastos', expense, 'expense']
+  ];
+  root.innerHTML = rows.map(([label, value, cls]) => `
+    <div class="comparison-row">
+      <span>${label}</span>
+      <div class="comparison-track"><div class="comparison-fill ${cls}" style="width:${Math.max(2, Number(value || 0) / max * 100)}%"></div></div>
+      <strong>${money.format(Number(value || 0))}</strong>
+    </div>`).join('');
+}
+
+function renderBarChart(root, data, emptyText) {
+  if (!root) return;
+  const entries = Object.entries(data || {}).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  if (!entries.length) {
+    root.className = 'bar-chart empty-state';
+    root.textContent = emptyText || 'Sin datos para este mes.';
+    return;
+  }
+  const max = Math.max(...entries.map(item => Number(item[1]) || 0), 1);
   root.className = 'bar-chart';
   root.innerHTML = entries.map(([name, value]) => `
     <div class="bar-row">
       <span>${escapeHtml(name)}</span>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, value / max * 100)}%"></div></div>
-      <strong>${money.format(value)}</strong>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.max(3, Number(value || 0) / max * 100)}%"></div></div>
+      <strong>${money.format(Number(value || 0))}</strong>
     </div>`).join('');
+}
+
+function renderDashboardGoals() {
+  const root = $('#dashboardGoals');
+  const active = (state.savingsGoals || []).filter(goal => goal.active).slice(0, 4);
+  if (!active.length) {
+    root.innerHTML = '<div class="empty-state">Todavía no hay objetivos de ahorro activos.</div>';
+    return;
+  }
+  root.innerHTML = active.map(goal => savingsGoalCardHtml(goal, false)).join('');
 }
 
 function renderMovements() {
@@ -328,6 +387,8 @@ function openNewMovement() {
   updateMovementCategories();
   setSelectValue(form.elements.paymentMethod, state.payments[0] || 'Tarjeta de débito');
   setSelectValue(form.elements.status, 'Pagado');
+  $('#autoImputation').checked = true;
+  refreshMovementImputation(true);
   $('#movementDialog').showModal();
 }
 
@@ -345,6 +406,11 @@ function openEditMovement(id) {
   setSelectValue(form.elements.status, movement.status);
   form.elements.account.value = movement.account || '';
   form.elements.notes.value = movement.notes || '';
+  const currentImputation = String(movement.imputationMonth || '').slice(0, 7);
+  const automaticImputation = calculateImputation(movement.operationDate, movement.paymentMethod, movement.type, movement.category);
+  form.elements.imputationMonth.value = currentImputation || automaticImputation;
+  $('#autoImputation').checked = !currentImputation || currentImputation === automaticImputation;
+  refreshMovementImputation(false);
   $('#movementDialogTitle').textContent = 'Modificar movimiento';
   $('#movementSubmitButton').textContent = 'Guardar cambios';
   $('#movementFixedNotice').classList.toggle('hidden', !movement.isFixed);
@@ -371,7 +437,7 @@ async function submitMovement(event) {
         ...payload,
         id: `local-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`,
         operationDate: payload.date,
-        imputationMonth: calculateImputation(payload.date, payload.paymentMethod),
+        imputationMonth: payload.imputationMonth || calculateImputation(payload.date, payload.paymentMethod, payload.type, payload.category),
         isFixed: false,
         createdAt: new Date().toISOString()
       };
@@ -445,10 +511,14 @@ function openNewFixedExpense() {
   const form = $('#fixedForm');
   form.reset();
   form.elements.id.value = '';
+  const currentMonth = monthKey(new Date());
+  form.elements.startDate.disabled = false;
+  form.elements.startDate.min = `${currentMonth}-01`;
   form.elements.startDate.value = localDateString(new Date());
   form.elements.durationType.value = 'Indefinido';
   form.elements.chargeDay.value = '1';
-  form.elements.applyFromMonth.value = state.month;
+  form.elements.applyFromMonth.value = currentMonth;
+  form.elements.applyFromMonth.min = currentMonth;
   $('#fixedDialogTitle').textContent = 'Nuevo gasto fijo';
   $('#fixedSubmitButton').textContent = 'Guardar gasto fijo';
   $('#applyFromField').classList.add('hidden');
@@ -469,12 +539,15 @@ function openEditFixedExpense(id) {
   setSelectValue(form.elements.paymentMethod, fixed.paymentMethod);
   form.elements.chargeDay.value = fixed.chargeDay;
   form.elements.startDate.value = fixed.startDate;
+  form.elements.startDate.disabled = true;
   form.elements.durationType.value = fixed.durationType;
   form.elements.numberOfMonths.value = fixed.numberOfMonths ?? '';
   form.elements.endDate.value = fixed.endDate || '';
   form.elements.account.value = fixed.account || '';
   form.elements.notes.value = fixed.notes || '';
-  form.elements.applyFromMonth.value = state.month;
+  const currentMonth = monthKey(new Date());
+  form.elements.applyFromMonth.value = currentMonth;
+  form.elements.applyFromMonth.min = currentMonth;
   $('#fixedDialogTitle').textContent = 'Modificar gasto fijo';
   $('#fixedSubmitButton').textContent = 'Guardar cambios';
   $('#applyFromField').classList.remove('hidden');
@@ -489,6 +562,9 @@ async function submitFixedExpense(event) {
   payload.chargeDay = Number(payload.chargeDay);
   payload.numberOfMonths = payload.numberOfMonths ? Number(payload.numberOfMonths) : null;
   const isEdit = Boolean(payload.id);
+  const currentMonth = monthKey(new Date());
+  if (!isEdit && String(payload.startDate || '').slice(0, 7) < currentMonth) return showToast('El gasto fijo no puede comenzar antes del mes actual.');
+  if (isEdit && !isCurrentOrFutureMonth(payload.applyFromMonth)) return showToast('Los cambios solo pueden aplicarse desde el mes actual.');
   const confirmation = isEdit
     ? `Los cambios se aplicarán desde ${formatMonth(payload.applyFromMonth)}. Los meses anteriores no cambiarán. ¿Continuar?`
     : '';
@@ -515,8 +591,10 @@ function openDeactivateFixedExpense(id) {
   form.reset();
   form.elements.id.value = fixed.id;
   const startMonth = String(fixed.startDate || '').slice(0, 7);
-  form.elements.effectiveMonth.min = startMonth;
-  form.elements.effectiveMonth.value = state.month < startMonth ? startMonth : state.month;
+  const currentMonth = monthKey(new Date());
+  const minimumMonth = startMonth > currentMonth ? startMonth : currentMonth;
+  form.elements.effectiveMonth.min = minimumMonth;
+  form.elements.effectiveMonth.value = minimumMonth;
   $('#deactivateDescription').textContent = `${fixed.description} · ${money.format(fixed.amount)} al mes`;
   $('#deactivateDialog').showModal();
 }
@@ -524,6 +602,7 @@ function openDeactivateFixedExpense(id) {
 async function submitDeactivateFixedExpense(event) {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.target).entries());
+  if (!isCurrentOrFutureMonth(payload.effectiveMonth)) return showToast('La baja solo puede aplicarse desde el mes actual.');
   const message = `Se conservará todo lo anterior a ${formatMonth(payload.effectiveMonth)} y se eliminarán los cargos generados desde ese mes en adelante. ¿Confirmar?`;
   if (!confirm(message)) return;
   try {
@@ -537,6 +616,7 @@ async function submitDeactivateFixedExpense(event) {
 }
 
 async function generateFixedExpenses() {
+  if (!isCurrentOrFutureMonth(state.month)) return showToast('Solo se pueden generar gastos fijos desde el mes actual.');
   if (!confirm(`Se generarán los gastos fijos de ${formatMonth(state.month)}. Los duplicados y cargos anulados se omitirán.`)) return;
   try {
     const result = await api('generateFixedExpenses', { month: state.month }, 45000);
@@ -572,6 +652,135 @@ async function submitBudgets(event) {
     const result = await api('saveBudgets', { payload: encodePayload({ budgets }) }, 45000);
     await refreshAll();
     showToast(`Presupuestos actualizados: ${result.updated}`);
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+function renderSavingsGoals() {
+  const root = $('#savingsGoalsList');
+  if (!root) return;
+  const showCompleted = $('#showCompletedGoals')?.checked;
+  const goals = (state.savingsGoals || []).filter(goal => showCompleted || goal.active);
+  if (!goals.length) {
+    root.innerHTML = '<div class="empty-state">No hay objetivos de ahorro para mostrar.</div>';
+    return;
+  }
+  root.innerHTML = goals.map(goal => savingsGoalCardHtml(goal, true)).join('');
+}
+
+function savingsGoalCardHtml(goal, allowActions) {
+  const progress = goalProgressPercent(goal.savedAmount, goal.targetAmount);
+  const remaining = Math.max(Number(goal.targetAmount || 0) - Number(goal.savedAmount || 0), 0);
+  const completedBadge = goal.active ? '' : '<span class="badge completed">Completado</span>';
+  const targetDate = goal.targetDate ? `Fecha objetivo: ${formatDate(goal.targetDate)}` : 'Sin fecha límite';
+  const actions = !allowActions ? '' : `
+    <div class="goal-actions">
+      ${goal.active ? `<button class="text-button" data-action="contribute-goal">Aportar</button><button class="text-button" data-action="edit-goal">Editar</button><button class="text-button" data-action="complete-goal">Completar</button>` : `<button class="text-button" data-action="reopen-goal">Reabrir</button>`}
+    </div>`;
+  return `
+    <div class="goal-card ${goal.active ? '' : 'completed'} ${allowActions ? '' : 'compact-goal'}" data-id="${escapeHtml(goal.id)}">
+      <div class="goal-header">
+        <div><strong>${escapeHtml(goal.name)} ${completedBadge}</strong><small>${escapeHtml(goal.account || targetDate)}</small></div>
+        <div class="goal-amount">${money.format(goal.savedAmount || 0)}<small> de ${money.format(goal.targetAmount || 0)}</small></div>
+      </div>
+      <div class="progress-track"><div class="progress-fill" style="width:${Math.min(progress, 100)}%"></div></div>
+      <div class="goal-meta"><span>${percent.format(Math.min(progress, 100) / 100)} completado</span><span>Faltan ${money.format(remaining)} · ${targetDate}</span></div>
+      ${actions}
+    </div>`;
+}
+
+function handleSavingsGoalClick(event) {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const item = button.closest('[data-id]');
+  if (!item) return;
+  const id = item.dataset.id;
+  if (button.dataset.action === 'edit-goal') openEditSavingsGoal(id);
+  if (button.dataset.action === 'contribute-goal') openSavingsContribution(id);
+  if (button.dataset.action === 'complete-goal') setSavingsGoalStatus(id, false);
+  if (button.dataset.action === 'reopen-goal') setSavingsGoalStatus(id, true);
+}
+
+function openNewSavingsGoal() {
+  const form = $('#savingsGoalForm');
+  form.reset();
+  form.elements.id.value = '';
+  form.elements.savedAmount.value = '0';
+  form.elements.startDate.value = localDateString(new Date());
+  $('#savingsGoalDialogTitle').textContent = 'Nuevo objetivo de ahorro';
+  $('#savingsGoalSubmitButton').textContent = 'Guardar objetivo';
+  $('#savingsGoalDialog').showModal();
+}
+
+function openEditSavingsGoal(id) {
+  const goal = (state.savingsGoals || []).find(item => item.id === id);
+  if (!goal) return showToast('Objetivo no encontrado');
+  const form = $('#savingsGoalForm');
+  form.elements.id.value = goal.id;
+  form.elements.name.value = goal.name;
+  form.elements.targetAmount.value = goal.targetAmount;
+  form.elements.savedAmount.value = goal.savedAmount;
+  form.elements.startDate.value = goal.startDate;
+  form.elements.targetDate.value = goal.targetDate || '';
+  form.elements.account.value = goal.account || '';
+  form.elements.notes.value = goal.notes || '';
+  $('#savingsGoalDialogTitle').textContent = 'Modificar objetivo de ahorro';
+  $('#savingsGoalSubmitButton').textContent = 'Guardar cambios';
+  $('#savingsGoalDialog').showModal();
+}
+
+async function submitSavingsGoal(event) {
+  event.preventDefault();
+  const payload = Object.fromEntries(new FormData(event.target).entries());
+  payload.targetAmount = Number(payload.targetAmount);
+  payload.savedAmount = Number(payload.savedAmount || 0);
+  const isEdit = Boolean(payload.id);
+  try {
+    await api(isEdit ? 'updateSavingsGoal' : 'saveSavingsGoal', { payload: encodePayload(payload) }, 45000);
+    closeDialog('savingsGoalDialog');
+    await refreshAll();
+    showToast(isEdit ? 'Objetivo actualizado' : 'Objetivo creado');
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+function openSavingsContribution(id) {
+  const goal = (state.savingsGoals || []).find(item => item.id === id);
+  if (!goal) return showToast('Objetivo no encontrado');
+  const form = $('#contributionForm');
+  form.reset();
+  form.elements.id.value = goal.id;
+  $('#contributionDescription').textContent = `${goal.name}: ${money.format(goal.savedAmount)} de ${money.format(goal.targetAmount)}`;
+  $('#contributionDialog').showModal();
+}
+
+async function submitSavingsContribution(event) {
+  event.preventDefault();
+  const payload = Object.fromEntries(new FormData(event.target).entries());
+  payload.amount = Number(payload.amount);
+  try {
+    const result = await api('addSavingsContribution', { payload: encodePayload(payload) }, 45000);
+    closeDialog('contributionDialog');
+    await refreshAll();
+    showToast(result.reachedTarget ? 'Aportación guardada. El objetivo ya ha alcanzado su importe.' : 'Aportación guardada');
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+async function setSavingsGoalStatus(id, active) {
+  const goal = (state.savingsGoals || []).find(item => item.id === id);
+  if (!goal) return;
+  const message = active
+    ? `¿Reabrir el objetivo “${goal.name}”?`
+    : `¿Marcar “${goal.name}” como completado? El objetivo se conservará en el historial.`;
+  if (!confirm(message)) return;
+  try {
+    await api('setSavingsGoalStatus', { payload: encodePayload({ id, active }) }, 45000);
+    await refreshAll();
+    showToast(active ? 'Objetivo reabierto' : 'Objetivo completado');
   } catch (error) {
     showToast(error.message);
   }
@@ -613,6 +822,32 @@ function updateMovementSubcategories(selectedSubcategory) {
   const category = form.elements.category.value;
   const current = selectedSubcategory ?? form.elements.subcategory.value;
   fillSelectElement(form.elements.subcategory, [''].concat(catalogSubcategories(type, category)), '—', current);
+}
+
+function refreshMovementImputation(force = false) {
+  const form = $('#movementForm');
+  if (!form) return;
+  const auto = $('#autoImputation');
+  const field = form.elements.imputationMonth;
+  if (!field || !auto) return;
+  field.readOnly = auto.checked;
+  const automatic = calculateImputation(
+    form.elements.date.value,
+    form.elements.paymentMethod.value,
+    form.elements.type.value,
+    form.elements.category.value
+  );
+  if ((auto.checked || force) && automatic) field.value = automatic;
+  const payroll = isPayrollCategory(form.elements.type.value, form.elements.category.value);
+  const credit = form.elements.paymentMethod.value === 'Tarjeta de crédito';
+  const help = $('#imputationRuleHelp');
+  if (help) {
+    help.textContent = payroll
+      ? 'Nómina a mes vencido: se asigna automáticamente al mes siguiente.'
+      : credit
+        ? 'La tarjeta de crédito se asigna automáticamente al mes siguiente.'
+        : 'Normalmente coincide con el mes de la fecha. Desactive el cálculo automático para cambiarlo.';
+  }
 }
 
 function updateFixedCategories(selectedCategory, selectedSubcategory) {
@@ -765,6 +1000,7 @@ async function previewImportFile(event) {
         <li>${counts.fixedExpenses} gastos fijos</li>
         <li>${counts.catalogEntries} entradas de categorías</li>
         <li>${counts.budgets} presupuestos</li>
+        <li>${counts.savingsGoals} objetivos de ahorro</li>
       </ul>
       <small>Creada: ${escapeHtml(formatDateTime(backup.exportedAt))} · versión ${escapeHtml(String(backup.appVersion || 'desconocida'))}</small>`;
     $('#importPreview').classList.remove('hidden');
@@ -781,19 +1017,35 @@ async function startImport(mode) {
   if (!state.importCandidate) return showToast('Seleccione primero una copia JSON.');
   const counts = state.importCandidate.counts;
   const warning = mode === 'replace'
-    ? `REEMPLAZAR eliminará la base actual y restaurará ${counts.movements} movimientos y ${counts.fixedExpenses} gastos fijos. Se creará antes una copia automática en Drive. ¿Continuar?`
-    : `COMBINAR añadirá los registros que no existan y omitirá IDs duplicados. Se creará antes una copia automática en Drive. ¿Continuar?`;
+    ? `REEMPLAZAR eliminará la base actual y restaurará ${counts.movements} movimientos, ${counts.fixedExpenses} gastos fijos y ${counts.savingsGoals} objetivos de ahorro. Se creará antes una copia automática en Drive. ¿Continuar?`
+    : `COMBINAR añadirá ${counts.movements} movimientos, ${counts.fixedExpenses} gastos fijos y ${counts.savingsGoals} objetivos que todavía no existan. No borra ni modifica registros actuales y omite IDs duplicados. ¿Continuar?`;
   if (!confirm(warning)) return;
 
+  const mergeButton = $('#mergeImportButton');
+  const replaceButton = $('#replaceImportButton');
+  mergeButton.disabled = true;
+  replaceButton.disabled = true;
   try {
-    setImportProgress('Enviando, validando y restaurando la copia…');
+    setImportProgress(mode === 'replace'
+      ? 'Preparando copia de seguridad e iniciando la restauración…'
+      : 'Enviando la base y comprobando los registros existentes…');
     const checksum = await sha256HexBrowser(state.importCandidate.text);
     const result = await postImportDatabase({
       mode,
       checksum,
-      payload: base64UrlEncodeText(state.importCandidate.text)
+      payload: base64UrlEncodeText(state.importCandidate.text),
+      onProgress: status => {
+        if (status.state === 'waiting') setImportProgress('Archivo enviado. Esperando a que Apps Script inicie la importación…');
+        if (status.state === 'processing') {
+          const seconds = Math.max(1, Math.round((Date.now() - status.startedAtMs) / 1000));
+          setImportProgress(`Importación en curso en Google Sheets… ${seconds} s. No cierre esta pantalla.`);
+        }
+      }
     });
-    setImportProgress(`Importación terminada. Movimientos añadidos: ${result.movementsAdded}; gastos fijos añadidos: ${result.fixedAdded}.`);
+    const backupText = result.automaticBackup?.filename
+      ? ` Copia previa: ${result.automaticBackup.filename}.`
+      : '';
+    setImportProgress(`Importación terminada. Movimientos añadidos: ${result.movementsAdded}; omitidos por duplicado: ${result.movementsSkipped || 0}; gastos fijos añadidos: ${result.fixedAdded}; objetivos añadidos: ${result.goalsAdded || 0}.${backupText}`);
     showToast('Importación terminada correctamente');
     $('#importFile').value = '';
     state.importCandidate = null;
@@ -802,10 +1054,13 @@ async function startImport(mode) {
   } catch (error) {
     setImportProgress(`Error: ${error.message}`, true);
     showToast(error.message);
+  } finally {
+    mergeButton.disabled = false;
+    replaceButton.disabled = false;
   }
 }
 
-function postImportDatabase({ mode, checksum, payload }) {
+function postImportDatabase({ mode, checksum, payload, onProgress }) {
   const base = localStorage.getItem(STORE.apiUrl);
   const token = localStorage.getItem(STORE.token);
   if (!base || !token) return Promise.reject(new Error('La conexión no está configurada.'));
@@ -835,26 +1090,55 @@ function postImportDatabase({ mode, checksum, payload }) {
       input.value = String(value ?? '');
       form.appendChild(input);
     });
+
+    const startedAtMs = Date.now();
     let finished = false;
-    const timeout = setTimeout(() => finish(networkError('La importación agotó el tiempo de espera.')), 180000);
+    let pollTimer = null;
+    let consecutivePollErrors = 0;
+    const timeout = setTimeout(() => finish(networkError('La importación sigue sin responder después de 10 minutos. Puede haber terminado en Google Sheets; sincronice y compruebe los movimientos antes de repetirla.')), 600000);
+
     function onMessage(event) {
       const message = event.data;
       if (!message || message.source !== 'cf-import' || message.requestId !== requestId) return;
       if (message.ok) finish(null, message.data);
       else finish(new Error(message.error || 'Error durante la importación.'));
     }
+
+    async function pollStatus() {
+      if (finished) return;
+      try {
+        const status = await api('importStatus', { requestId }, 20000);
+        consecutivePollErrors = 0;
+        const enriched = { ...status, startedAtMs };
+        if (typeof onProgress === 'function') onProgress(enriched);
+        if (status.state === 'done') return finish(null, status.data);
+        if (status.state === 'error') return finish(new Error(status.error || 'Error durante la importación.'));
+      } catch (_) {
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors >= 5 && typeof onProgress === 'function') {
+          onProgress({ state: 'waiting', startedAtMs });
+        }
+      }
+      pollTimer = setTimeout(pollStatus, 2500);
+    }
+
     function finish(error, data) {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
+      if (pollTimer) clearTimeout(pollTimer);
       window.removeEventListener('message', onMessage);
       form.remove();
       iframe.remove();
+      api('clearImportStatus', { requestId }, 10000).catch(() => {});
       error ? reject(error) : resolve(data);
     }
+
     window.addEventListener('message', onMessage);
     document.body.append(iframe, form);
     form.submit();
+    if (typeof onProgress === 'function') onProgress({ state: 'waiting', startedAtMs });
+    pollTimer = setTimeout(pollStatus, 1500);
   });
 }
 
@@ -875,7 +1159,8 @@ function setImportProgress(message, isError = false) {
 function validateBackupClient(backup) {
   if (!backup || backup.schema !== 'control-financiero-backup') throw new Error('No es una copia de Control Financiero.');
   if (!backup.data || !Array.isArray(backup.data.movements) || !Array.isArray(backup.data.fixedExpenses)) throw new Error('La copia está incompleta.');
-  if (Number(backup.backupVersion || 0) < 1 || Number(backup.backupVersion) > 2) throw new Error('La versión de la copia no es compatible.');
+  if (Number(backup.backupVersion || 0) < 1 || Number(backup.backupVersion) > 3) throw new Error('La versión de la copia no es compatible.');
+  if (Number(backup.backupVersion) >= 3 && !Array.isArray(backup.data.savingsGoals)) throw new Error('La copia v3 no contiene los objetivos de ahorro.');
 }
 
 function backupCountsClient(backup) {
@@ -884,7 +1169,8 @@ function backupCountsClient(backup) {
     movements: Array.isArray(data.movements) ? data.movements.length : 0,
     fixedExpenses: Array.isArray(data.fixedExpenses) ? data.fixedExpenses.length : 0,
     catalogEntries: Array.isArray(data.catalogEntries) ? data.catalogEntries.length : 0,
-    budgets: Array.isArray(data.budgets) ? data.budgets.length : 0
+    budgets: Array.isArray(data.budgets) ? data.budgets.length : 0,
+    savingsGoals: Array.isArray(data.savingsGoals) ? data.savingsGoals.length : 0
   };
 }
 
@@ -904,12 +1190,28 @@ async function shareOrDownload(text, filename, mime, title) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function applySalaryRule() {
+  if (!confirm('Se asignarán al mes siguiente todas las entradas clasificadas como Ingreso · Nómina. La fecha bancaria no cambiará. ¿Continuar?')) return;
+  const button = $('#applySalaryRuleButton');
+  button.disabled = true;
+  try {
+    const result = await api('applySalaryRule', {}, 60000);
+    await refreshAll();
+    showToast(`Nóminas revisadas: ${result.reviewed}; actualizadas: ${result.updated}`);
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function clearLocalConfiguration() {
   if (!confirm('Se borrarán de este iPhone la conexión, la caché y los movimientos pendientes. Los datos de Google Sheets no se tocarán. ¿Continuar?')) return;
   Object.values(STORE).forEach(key => localStorage.removeItem(key));
   state.movements = [];
   state.fixedExpenses = [];
   state.budgets = [];
+  state.savingsGoals = [];
   state.catalogEntries = [];
   renderAll();
   $('#apiUrl').value = '';
@@ -979,10 +1281,29 @@ async function sha256HexBrowser(text) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function calculateImputation(dateString, method) {
+function normalizeLabel(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+}
+
+function isPayrollCategory(type, category) {
+  return String(type || '') === 'Ingreso' && normalizeLabel(category) === 'nomina';
+}
+
+function calculateImputation(dateString, method, type = '', category = '') {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateString || ''))) return '';
   const date = new Date(`${dateString}T12:00:00`);
-  if (method === 'Tarjeta de crédito') date.setMonth(date.getMonth() + 1);
+  if (method === 'Tarjeta de crédito' || isPayrollCategory(type, category)) date.setMonth(date.getMonth() + 1);
   return monthKey(date);
+}
+
+function goalProgressPercent(savedAmount, targetAmount) {
+  const target = Number(targetAmount || 0);
+  if (!(target > 0)) return 0;
+  return Math.max(0, Number(savedAmount || 0) / target * 100);
+}
+
+function isCurrentOrFutureMonth(value, now = new Date()) {
+  return /^\d{4}-\d{2}$/.test(String(value || '')) && String(value) >= monthKey(now);
 }
 
 function monthKey(date) {
@@ -1085,12 +1406,15 @@ async function registerServiceWorker() {
 if (typeof module !== 'undefined') {
   module.exports = {
     calculateImputation,
+    isPayrollCategory,
     monthKey,
     csvCell,
     base64UrlEncodeText,
     splitIntoChunks,
     validateBackupClient,
     backupCountsClient,
-    compareVersions
+    compareVersions,
+    goalProgressPercent,
+    isCurrentOrFutureMonth
   };
 }

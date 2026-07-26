@@ -1,4 +1,4 @@
-const CACHE = 'control-financiero-v3-20260725';
+const CACHE = 'control-financiero-v3-3-20260726';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'

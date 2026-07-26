@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Mis Finanzas">
-  <meta name="description" content="Control de ingresos, gastos, recurrencias, presupuestos y copias de seguridad.">
+  <meta name="description" content="Control de ingresos, gastos, recurrencias, presupuestos, objetivos de ahorro y copias de seguridad.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" href="icons/icon-192.png">
@@ -44,6 +44,11 @@
       </div>
 
       <article class="card">
+        <div class="section-title"><h2>Ingresos frente a gastos</h2><span id="comparisonBalanceLabel"></span></div>
+        <div id="incomeExpenseChart" class="comparison-chart empty-state">Sin datos para este mes.</div>
+      </article>
+
+      <article class="card">
         <div class="section-title"><h2>Presupuesto del mes</h2><button data-go="budgets" class="text-button">Configurar</button></div>
         <div class="budget-summary">
           <div><span>Presupuestado</span><strong id="budgetTotal">—</strong></div>
@@ -53,9 +58,20 @@
         <div class="progress-track"><div id="budgetProgress" class="progress-fill"></div></div>
       </article>
 
+      <div class="chart-grid">
+        <article class="card">
+          <div class="section-title"><h2>Gastos por categoría</h2><span id="expenseTotalLabel"></span></div>
+          <div id="categoryChart" class="bar-chart empty-state">Sin datos para este mes.</div>
+        </article>
+        <article class="card">
+          <div class="section-title"><h2>Gastos por subcategoría</h2><span>Detalle del mes</span></div>
+          <div id="subcategoryChart" class="bar-chart empty-state">Sin datos para este mes.</div>
+        </article>
+      </div>
+
       <article class="card">
-        <div class="section-title"><h2>Distribución de gastos</h2><span id="expenseTotalLabel"></span></div>
-        <div id="categoryChart" class="bar-chart empty-state">Sin datos para este mes.</div>
+        <div class="section-title"><h2>Objetivos de ahorro</h2><button data-go="budgets" class="text-button">Gestionar</button></div>
+        <div id="dashboardGoals" class="goal-list"></div>
       </article>
 
       <article class="card">
@@ -87,6 +103,7 @@
       <div class="card compact inline-filter">
         <label><input id="showInactiveFixed" type="checkbox"> Mostrar gastos dados de baja</label>
       </div>
+      <p class="help">Los nuevos gastos fijos, sus modificaciones y sus bajas solo pueden aplicarse desde el mes actual en adelante. El historial anterior queda protegido.</p>
       <div id="fixedList" class="card movement-list"></div>
     </section>
 
@@ -98,6 +115,15 @@
           <div id="budgetList" class="budget-list"></div>
           <button type="submit" class="primary-button full-width">Guardar presupuestos</button>
         </form>
+      </article>
+
+      <article class="card">
+        <div class="section-title"><h2>Objetivos de ahorro</h2><button id="addSavingsGoalButton" class="secondary-button compact-button">Nuevo objetivo</button></div>
+        <p class="help">Registra cuánto quieres ahorrar, el importe acumulado y, opcionalmente, una fecha objetivo. Las aportaciones actualizan el progreso sin modificar tus movimientos bancarios.</p>
+        <div class="card compact inline-filter nested-card">
+          <label><input id="showCompletedGoals" type="checkbox"> Mostrar objetivos completados</label>
+        </div>
+        <div id="savingsGoalsList" class="goal-list"></div>
       </article>
     </section>
 
@@ -123,7 +149,7 @@
 
       <article class="card">
         <h2>Copias de seguridad completas</h2>
-        <p>La copia JSON incluye movimientos, ingresos, gastos fijos, categorías, presupuestos y configuración. Es la copia que puede restaurarse.</p>
+        <p>La copia JSON incluye movimientos, ingresos, gastos fijos, categorías, presupuestos, objetivos de ahorro y configuración. Es la copia que puede restaurarse.</p>
         <div class="stack-buttons">
           <button id="exportBackupButton" class="primary-button">Compartir o descargar copia JSON</button>
           <button id="driveBackupButton" class="secondary-button">Guardar copia en Google Drive</button>
@@ -138,7 +164,7 @@
           <button id="replaceImportButton" class="danger-button">Reemplazar los datos</button>
         </div>
         <div id="importProgress" class="banner success hidden"></div>
-        <p class="help"><strong>Seguridad:</strong> antes de importar se crea automáticamente una copia de la base actual en Google Drive.</p>
+        <p class="help"><strong>Seguridad:</strong> “Combinar” solo añade IDs nuevos y no altera los existentes. “Reemplazar” crea obligatoriamente una copia previa en Google Drive. La aplicación consulta el estado de Apps Script hasta que termina, incluso cuando Safari bloquea la respuesta del formulario.</p>
       </article>
 
       <article class="card">
@@ -148,10 +174,16 @@
       </article>
 
       <article class="card">
+        <h2>Regla de nómina</h2>
+        <p class="help">Las entradas clasificadas como <strong>Ingreso · Nómina</strong> se imputan al mes siguiente, conservando su fecha bancaria real.</p>
+        <button id="applySalaryRuleButton" class="secondary-button">Aplicar la regla a nóminas existentes</button>
+      </article>
+
+      <article class="card">
         <h2>Privacidad y mantenimiento</h2>
         <p class="help">Borra de este iPhone la URL, el token, la caché y la cola sin modificar los datos de Google Sheets.</p>
         <button id="clearLocalButton" class="danger-outline-button">Borrar configuración local</button>
-        <div class="stat-row"><span>Versión de la aplicación</span><strong id="appVersion">3.0.0</strong></div>
+        <div class="stat-row"><span>Versión de la aplicación</span><strong id="appVersion">3.3.0</strong></div>
       </article>
 
       <article class="card install-help">
@@ -165,7 +197,7 @@
     <button class="nav-button active" data-view="dashboard"><span>◫</span><small>Resumen</small></button>
     <button class="nav-button" data-view="movements"><span>↕</span><small>Movimientos</small></button>
     <button class="nav-button" data-view="fixed"><span>⟳</span><small>Fijos</small></button>
-    <button class="nav-button" data-view="budgets"><span>◎</span><small>Presupuesto</small></button>
+    <button class="nav-button" data-view="budgets"><span>◎</span><small>Plan</small></button>
     <button class="nav-button" data-view="settings"><span>⚙</span><small>Ajustes</small></button>
   </nav>
 
@@ -185,6 +217,11 @@
         <label>Medio de pago<select name="paymentMethod"></select></label>
         <label>Estado<select name="status"></select></label>
         <label>Cuenta<input name="account" list="accountOptions" maxlength="60"></label>
+        <label>Mes financiero
+          <input name="imputationMonth" type="month" required>
+          <small id="imputationRuleHelp">Normalmente coincide con el mes de la fecha.</small>
+        </label>
+        <label class="full inline-check"><input id="autoImputation" type="checkbox" checked> Calcular el mes financiero automáticamente</label>
         <label class="full">Notas<textarea name="notes" rows="3" maxlength="400"></textarea></label>
       </div>
       <p id="movementFixedNotice" class="banner warning hidden">Este movimiento procede de un gasto fijo. Los cambios futuros deben hacerse también desde la ficha del gasto fijo.</p>
@@ -233,6 +270,35 @@
         Los meses anteriores se conservarán. Los cargos generados desde el mes elegido en adelante se eliminarán.
       </div>
       <button type="submit" class="danger-button full-width">Confirmar la baja</button>
+    </form>
+  </dialog>
+
+
+  <dialog id="savingsGoalDialog" class="modal">
+    <form id="savingsGoalForm" method="dialog">
+      <div class="modal-header"><h2 id="savingsGoalDialogTitle">Nuevo objetivo de ahorro</h2><button type="button" data-close="savingsGoalDialog" class="icon-button">×</button></div>
+      <input name="id" type="hidden">
+      <div class="form-grid">
+        <label class="full">Nombre del objetivo<input name="name" maxlength="100" required placeholder="Por ejemplo: Fondo de emergencia"></label>
+        <label>Importe objetivo (€)<input name="targetAmount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
+        <label>Ahorrado actualmente (€)<input name="savedAmount" type="number" min="0" step="0.01" inputmode="decimal" value="0" required></label>
+        <label>Fecha de inicio<input name="startDate" type="date" required></label>
+        <label>Fecha objetivo (opcional)<input name="targetDate" type="date"></label>
+        <label class="full">Cuenta o lugar donde se guarda<input name="account" list="accountOptions" maxlength="60" placeholder="Por ejemplo: Cuenta de ahorro"></label>
+        <label class="full">Notas<textarea name="notes" rows="3" maxlength="400"></textarea></label>
+      </div>
+      <button id="savingsGoalSubmitButton" type="submit" class="primary-button full-width">Guardar objetivo</button>
+    </form>
+  </dialog>
+
+  <dialog id="contributionDialog" class="modal small-modal">
+    <form id="contributionForm" method="dialog">
+      <div class="modal-header"><h2>Añadir aportación</h2><button type="button" data-close="contributionDialog" class="icon-button">×</button></div>
+      <input name="id" type="hidden">
+      <p id="contributionDescription"></p>
+      <label>Importe de la aportación (€)<input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
+      <label>Nota opcional<input name="note" maxlength="160" placeholder="Por ejemplo: ahorro de julio"></label>
+      <button type="submit" class="primary-button full-width">Sumar aportación</button>
     </form>
   </dialog>
 
